@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Factory JARVIS — IoT 架構圖</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600;700&display=swap');
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body, #root { height: 100%; }
+  @keyframes blink { 0%,80%,100%{opacity:0.2} 40%{opacity:1} }
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-thumb { background: #dee2e6; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const { useState, useRef, useEffect } = React;
+
+const WORKER_URL = "https://jarvis-proxy.randdlaboratary.workers.dev";
+
+// ─── INITIAL DIAGRAM STATE (四層IoT架構) ───────────────────────────────────
+const INITIAL_DIAGRAM = {
+  nodes: [
+    // Layer 1 - 感測層
+    { id:"l1_bg",   layer:1, type:"zone",  x:40,  y:45,  w:260, h:425, label:"① 感測層",    color:"blue" },
+    { id:"s_plug",  layer:1, type:"node",  x:58,  y:90,  w:224, h:48,  label:"智慧插座（電量）", color:"blue" },
+    { id:"s_vib",   layer:1, type:"node",  x:58,  y:148, w:224, h:48,  label:"震動感測器",   color:"blue" },
+    { id:"s_gas",   layer:1, type:"node",  x:58,  y:206, w:224, h:48,  label:"廢氣感測器",   color:"blue" },
+    { id:"l1_task", layer:1, type:"task",  x:58,  y:272, w:224, h:185, label:"任務",         color:"blue",
+      items:["電量監測 1Hz","設備狀態偵測","廢氣排放採樣","MQTT 傳輸","非侵入式外掛"] },
+    // Layer 2 - 邊緣層
+    { id:"l2_bg",   layer:2, type:"zone",  x:360, y:45,  w:260, h:425, label:"② 邊緣層",    color:"purple" },
+    { id:"e_gw",    layer:2, type:"node",  x:378, y:90,  w:224, h:48,  label:"邊緣閘道器（RPi4）", color:"purple" },
+    { id:"e_proto", layer:2, type:"node",  x:378, y:148, w:224, h:44,  label:"協議轉換 MQTT→REST", color:"purple" },
+    { id:"e_cache", layer:2, type:"node",  x:378, y:202, w:224, h:44,  label:"快取 & 斷線續傳", color:"purple" },
+    { id:"e_clean", layer:2, type:"node",  x:378, y:256, w:224, h:44,  label:"初步清洗 & 過濾", color:"purple" },
+    { id:"l2_task", layer:2, type:"task",  x:378, y:318, w:224, h:140, label:"任務",         color:"purple",
+      items:["kWh / 功率計算","設備狀態三分類","稼動率 OEE 推算","單品能耗估算"] },
+    // Layer 3 - 雲端層
+    { id:"l3_bg",   layer:3, type:"zone",  x:680, y:45,  w:270, h:425, label:"③ 雲端層",    color:"green" },
+    { id:"c_db",    layer:3, type:"node",  x:698, y:90,  w:234, h:48,  label:"雲端資料庫（Google）", color:"green" },
+    { id:"c_ai",    layer:3, type:"node",  x:698, y:148, w:234, h:48,  label:"AI 分析模組群", color:"green" },
+    { id:"c_ext",   layer:3, type:"node",  x:698, y:206, w:234, h:44,  label:"串接外部 AI（Gemini）", color:"green" },
+    { id:"c_idx",   layer:3, type:"node",  x:698, y:260, w:234, h:44,  label:"指標資料庫",   color:"green" },
+    { id:"l3_task", layer:3, type:"task",  x:698, y:322, w:234, h:136, label:"任務",         color:"green",
+      items:["碳排計算 GHG Protocol","推薦節能方針","TOU 電費優化","雲端永久儲存"] },
+    // Layer 4 - 顯示決策層
+    { id:"l4_bg",   layer:4, type:"zone",  x:1010,y:45,  w:270, h:425, label:"④ 顯示與決策層", color:"red" },
+    { id:"d_dash",  layer:4, type:"node",  x:1028,y:90,  w:234, h:48,  label:"雲端儀表板",   color:"red" },
+    { id:"d_notif", layer:4, type:"node",  x:1028,y:148, w:234, h:44,  label:"多通道通知 App/Web/語音", color:"red" },
+    { id:"d_ui",    layer:4, type:"node",  x:1028,y:202, w:234, h:44,  label:"互動介面 AI 對話", color:"red" },
+    { id:"d_edge",  layer:4, type:"node",  x:1028,y:256, w:234, h:44,  label:"前端頁面 / 邊緣人機介面", color:"red" },
+    { id:"l4_task", layer:4, type:"task",  x:1028,y:318, w:234, h:140, label:"任務",         color:"red",
+      items:["角色分層呈現","老闆 / 廠長 / 工程師","決策行動化","永久數據判斷決策"] },
+  ],
+  arrows: [
+    { id:"a12", from:"l1_bg", to:"l2_bg", label:"MQTT" },
+    { id:"a23", from:"l2_bg", to:"l3_bg", label:"REST" },
+    { id:"a34", from:"l3_bg", to:"l4_bg", label:"API" },
+  ]
+};
+
+// ─── COLORS ───────────────────────────────────────────────────────────────
+const C = {
+  blue:   { zone:"#dbe4ff", node:"#a5d8ff", stroke:"#1971c2", text:"#1864ab", task:"#edf2ff" },
+  purple: { zone:"#e5dbff", node:"#d0bfff", stroke:"#7048e8", text:"#5f3dc4", task:"#f3f0ff" },
+  green:  { zone:"#d3f9d8", node:"#b2f2bb", stroke:"#2f9e44", text:"#2b8a3e", task:"#ebfbee" },
+  red:    { zone:"#fff5f5", node:"#ffc9c9", stroke:"#c92a2a", text:"#c92a2a", task:"#fff0f0" },
+  orange: { zone:"#fff4e6", node:"#ffd8a8", stroke:"#e67700", text:"#d9480f", task:"#fff9db" },
+  teal:   { zone:"#e6fcf5", node:"#96f2d7", stroke:"#0ca678", text:"#087f5b", task:"#c3fae8" },
+};
+
+// ─── SVG DIAGRAM RENDERER ──────────────────────────────────────────────────
+function DiagramSVG({ diagram, scale, panX, panY }) {
+  function renderNode(n) {
+    const c = C[n.color] || C.blue;
+    if (n.type === "zone") {
+      return React.createElement('g', { key: n.id },
+        React.createElement('rect', { x:n.x, y:n.y, width:n.w, height:n.h, rx:10,
+          fill:c.zone, stroke:c.stroke, strokeWidth:2, opacity:0.85 }),
+        React.createElement('text', { x:n.x+n.w/2, y:n.y+22, textAnchor:"middle",
+          fill:c.text, fontSize:17, fontWeight:700,
+          fontFamily:"'Noto Sans TC', sans-serif" }, n.label)
+      );
+    }
+    if (n.type === "task") {
+      return React.createElement('g', { key: n.id },
+        React.createElement('rect', { x:n.x, y:n.y, width:n.w, height:n.h, rx:8,
+          fill:c.task, stroke:c.stroke, strokeWidth:1, strokeDasharray:"5,3" }),
+        React.createElement('text', { x:n.x+n.w/2, y:n.y+18, textAnchor:"middle",
+          fill:c.text, fontSize:13, fontWeight:600,
+          fontFamily:"'Noto Sans TC', sans-serif" }, n.label),
+        ...(n.items||[]).map((item, i) =>
+          React.createElement('text', { key:i, x:n.x+12, y:n.y+36+i*22,
+            fill:"#444", fontSize:12,
+            fontFamily:"'Noto Sans TC', sans-serif" }, "• " + item)
+        )
+      );
+    }
+    return React.createElement('g', { key: n.id },
+      React.createElement('rect', { x:n.x, y:n.y, width:n.w, height:n.h, rx:7,
+        fill:c.node, stroke:c.stroke, strokeWidth:2 }),
+      React.createElement('text', { x:n.x+n.w/2, y:n.y+n.h/2+1, textAnchor:"middle",
+        dominantBaseline:"middle", fill:c.text, fontSize:13, fontWeight:600,
+        fontFamily:"'Noto Sans TC', sans-serif" }, n.label)
+    );
+  }
+
+  function renderArrow(a) {
+    const from = diagram.nodes.find(n => n.id === a.from);
+    const to   = diagram.nodes.find(n => n.id === a.to);
+    if (!from || !to) return null;
+    const x1 = from.x + from.w, y1 = from.y + from.h/2;
+    const x2 = to.x,            y2 = to.y + to.h/2;
+    const mx = (x1+x2)/2;
+    return React.createElement('g', { key: a.id },
+      React.createElement('defs', null,
+        React.createElement('marker', { id:"arrow-"+a.id, markerWidth:8, markerHeight:6,
+          refX:7, refY:3, orient:"auto" },
+          React.createElement('path', { d:"M0,0 L0,6 L8,3 z", fill:"#555" })
+        )
+      ),
+      React.createElement('path', {
+        d:`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`,
+        fill:"none", stroke:"#555", strokeWidth:2,
+        markerEnd:"url(#arrow-"+a.id+")"
+      }),
+      a.label && React.createElement('text', { x:mx, y:(y1+y2)/2-6, textAnchor:"middle",
+        fill:"#666", fontSize:11, fontFamily:"monospace" }, a.label)
+    );
+  }
+
+  const zones   = diagram.nodes.filter(n => n.type === "zone");
+  const tasks   = diagram.nodes.filter(n => n.type === "task");
+  const regular = diagram.nodes.filter(n => n.type === "node");
+
+  return React.createElement('svg', { width:"100%", height:"100%", style:{display:"block"} },
+    React.createElement('g', { transform:`translate(${panX},${panY}) scale(${scale})` },
+      ...zones.map(renderNode),
+      ...(diagram.arrows||[]).map(renderArrow),
+      ...tasks.map(renderNode),
+      ...regular.map(renderNode)
+    )
+  );
+}
+
+// ─── MAIN APP ──────────────────────────────────────────────────────────────
+function App() {
+  const [diagram, setDiagram]     = useState(INITIAL_DIAGRAM);
+  const [messages, setMessages]   = useState([
+    { role:"ai", text:"你好！我是 Factory JARVIS 架構助理。\n\n左邊是目前的 IoT 四層架構圖，你可以用中文跟我說要怎麼改，我會直接更新圖。\n\n試試看快速指令，或直接打你想要的修改！" }
+  ]);
+  const [input, setInput]         = useState("");
+  const [loading, setLoading]     = useState(false);
+  const [scale, setScale]         = useState(0.62);
+  const [pan, setPan]             = useState({ x: 20, y: 20 });
+  const [isPanning, setIsPanning] = useState(false);
+  const panStart                  = useRef(null);
+  const chatEnd                   = useRef(null);
+  const history                   = useRef([]);
+
+  useEffect(() => { chatEnd.current && chatEnd.current.scrollIntoView({ behavior:"smooth" }); }, [messages]);
+
+  function onWheel(e) {
+    e.preventDefault();
+    setScale(s => Math.max(0.25, Math.min(2, s * (e.deltaY < 0 ? 1.08 : 0.93))));
+  }
+  function onMouseDown(e) {
+    if (e.button === 1 || e.altKey) {
+      setIsPanning(true);
+      panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+    }
+  }
+  function onMouseMove(e) {
+    if (isPanning && panStart.current) {
+      setPan({ x: e.clientX - panStart.current.x, y: e.clientY - panStart.current.y });
+    }
+  }
+  function onMouseUp() { setIsPanning(false); }
+
+  async function send(text) {
+    if (!text.trim() || loading) return;
+    setInput("");
+    setMessages(m => [...m, { role:"user", text }]);
+    setLoading(true);
+    history.current.push({ role:"user", content: text });
+
+    const systemPrompt = `你是 Factory JARVIS IoT 架構圖的 AI 助理。根據用戶指令修改架構圖並回傳 JSON。
+
+當前架構圖：
+${JSON.stringify(diagram, null, 1)}
+
+顏色選項：blue / purple / green / red / orange / teal
+
+節點類型：
+- "zone"：大背景框，代表一個層（有 label）
+- "node"：普通方塊（有 label）
+- "task"：虛線框任務區（有 label 和 items 陣列）
+
+arrows 格式：{ id, from（節點id）, to（節點id）, label }
+
+指令說明：
+- 加入新節點時，確保 x/y 不重疊，x 每層間距約 320，同層 y 遞增 58
+- 移除節點時從 nodes 陣列刪除，同時清理相關 arrows
+- 修改文字時直接更新 label 或 items
+- 新增層時 x 在最後一層加 320，使用新顏色
+
+只回傳此格式 JSON，不加任何說明文字：
+{"diagram":{"nodes":[...],"arrows":[...]},"message":"繁體中文說明（1-2句）"}`;
+
+    try {
+      const res = await fetch(WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ system: systemPrompt, messages: history.current })
+      });
+      const data = await res.json();
+      const raw = data.text || "{}";
+      const clean = raw.replace(/```json|```/g,"").trim();
+      const parsed = JSON.parse(clean);
+
+      if (parsed.diagram) {
+        setDiagram(parsed.diagram);
+        history.current.push({ role:"assistant", content: raw });
+        setMessages(m => [...m, { role:"ai", text: parsed.message || "架構已更新。" }]);
+      } else {
+        setMessages(m => [...m, { role:"ai", text: parsed.message || raw }]);
+      }
+    } catch(err) {
+      setMessages(m => [...m, { role:"ai", text:"⚠ 錯誤：" + err.message }]);
+    }
+    setLoading(false);
+  }
+
+  const quickCmds = [
+    "加入 MQTT Broker 節點到感測層和邊緣層之間",
+    "加入 Redis Cache 到雲端層",
+    "把第4層的互動介面改成「Dashboard 五頁系統」",
+    "新增一個第5層：Cloudflare 部署層",
+    "顯示各層間的雙向資料流箭頭",
+    "幫我把整張圖重置為預設狀態",
+  ];
+
+  // ── Zoom controls ──
+  const zoomBtns = [
+    { label:"+", action:() => setScale(s=>Math.min(2,s*1.15)) },
+    { label:"−", action:() => setScale(s=>Math.max(0.25,s*0.87)) },
+    { label:"⊡", action:() => { setScale(0.62); setPan({x:20,y:20}); } },
+  ];
+
+  return React.createElement('div', {
+    style:{ display:"flex", height:"100vh", fontFamily:"'Noto Sans TC','Exo 2',sans-serif",
+      background:"#f8f9fa", overflow:"hidden" }
+  },
+    // ── Left: Diagram Canvas ──
+    React.createElement('div', {
+      style:{ flex:1, position:"relative", overflow:"hidden", background:"#fff",
+        borderRight:"1px solid #dee2e6", cursor: isPanning ? "grabbing" : "default" },
+      onWheel, onMouseDown, onMouseMove, onMouseUp
+    },
+      // Grid background
+      React.createElement('div', { style:{
+        position:"absolute", inset:0, opacity:0.4,
+        backgroundImage:"linear-gradient(#e9ecef 1px,transparent 1px),linear-gradient(90deg,#e9ecef 1px,transparent 1px)",
+        backgroundSize:"40px 40px", pointerEvents:"none"
+      }}),
+
+      React.createElement(DiagramSVG, { diagram, scale, panX:pan.x, panY:pan.y }),
+
+      // Zoom controls
+      React.createElement('div', { style:{ position:"absolute", top:12, right:12, display:"flex", gap:6 } },
+        ...zoomBtns.map(b =>
+          React.createElement('button', { key:b.label, onClick:b.action, style:{
+            width:34, height:34, borderRadius:6, border:"1px solid #ced4da",
+            background:"rgba(255,255,255,0.9)", cursor:"pointer", fontSize:16,
+            display:"flex", alignItems:"center", justifyContent:"center",
+            boxShadow:"0 1px 4px rgba(0,0,0,0.1)"
+          }}, b.label)
+        )
+      ),
+
+      // Scale hint
+      React.createElement('div', { style:{
+        position:"absolute", bottom:12, left:12,
+        fontSize:11, color:"#adb5bd", fontFamily:"monospace"
+      }}, "滾輪縮放 · Alt+拖曳平移 · " + Math.round(scale*100) + "%"),
+
+      // Title badge
+      React.createElement('div', { style:{
+        position:"absolute", top:12, left:12,
+        background:"rgba(255,255,255,0.92)", border:"1px solid #dee2e6",
+        borderRadius:8, padding:"6px 12px", fontSize:13, fontWeight:700,
+        color:"#343a40", boxShadow:"0 1px 4px rgba(0,0,0,0.08)"
+      }}, "Factory JARVIS — IoT 資料架構圖")
+    ),
+
+    // ── Right: Chat Panel ──
+    React.createElement('div', {
+      style:{ width:360, display:"flex", flexDirection:"column",
+        background:"#fff", boxShadow:"-2px 0 12px rgba(0,0,0,0.06)" }
+    },
+      // Header
+      React.createElement('div', { style:{
+        padding:"14px 16px", borderBottom:"1px solid #e9ecef",
+        display:"flex", alignItems:"center", gap:10
+      }},
+        React.createElement('div', { style:{
+          width:10, height:10, borderRadius:"50%", background:"#40c057",
+          boxShadow:"0 0 6px #40c057"
+        }}),
+        React.createElement('div', null,
+          React.createElement('div', { style:{ fontSize:13, fontWeight:700, color:"#212529", letterSpacing:1 }}, "AI 架構助理"),
+          React.createElement('div', { style:{ fontSize:10, color:"#adb5bd", marginTop:1 }}, "Powered by Gemini · 對話即可修改架構圖")
+        ),
+        React.createElement('button', {
+          onClick:() => {
+            if(window.confirm("重置架構圖？")) {
+              setDiagram(INITIAL_DIAGRAM);
+              history.current = [];
+              setMessages([{ role:"ai", text:"已重置為 Factory JARVIS 預設架構。" }]);
+            }
+          },
+          style:{ marginLeft:"auto", padding:"4px 10px", borderRadius:5,
+            border:"1px solid #dee2e6", background:"transparent", cursor:"pointer",
+            fontSize:11, color:"#868e96" }
+        }, "重置")
+      ),
+
+      // Messages
+      React.createElement('div', { style:{
+        flex:1, overflowY:"auto", padding:14, display:"flex",
+        flexDirection:"column", gap:10
+      }},
+        ...messages.map((m, i) =>
+          React.createElement('div', { key:i, style:{
+            padding:"10px 13px", borderRadius:10, fontSize:13, lineHeight:1.65,
+            maxWidth:"92%",
+            ...(m.role === "user"
+              ? { background:"#e7f5ff", border:"1px solid #74c0fc",
+                  alignSelf:"flex-end", color:"#1864ab" }
+              : { background:"#f8f9fa", border:"1px solid #e9ecef",
+                  alignSelf:"flex-start", color:"#343a40" })
+          }},
+            React.createElement('div', { style:{
+              fontSize:10, fontWeight:700, marginBottom:5,
+              color: m.role==="user" ? "#339af0" : "#adb5bd", letterSpacing:1.5
+            }}, m.role==="user" ? "YOU" : "JARVIS AI"),
+            ...m.text.split("\n").map((line, j) =>
+              React.createElement('div', { key:j }, line || " ")
+            )
+          )
+        ),
+        loading && React.createElement('div', { style:{
+          padding:"10px 13px", borderRadius:10, background:"#f8f9fa",
+          border:"1px solid #e9ecef", alignSelf:"flex-start", display:"flex", gap:4
+        }},
+          ...[0,1,2].map(i =>
+            React.createElement('div', { key:i, style:{
+              width:7, height:7, borderRadius:"50%", background:"#adb5bd",
+              animation:`blink 1.2s ${i*0.2}s infinite`
+            }})
+          )
+        ),
+        React.createElement('div', { ref: chatEnd })
+      ),
+
+      // Quick commands
+      React.createElement('div', { style:{
+        padding:"8px 12px", borderTop:"1px solid #e9ecef",
+        display:"flex", flexWrap:"wrap", gap:5
+      }},
+        ...quickCmds.map((cmd, i) =>
+          React.createElement('button', {
+            key:i,
+            onClick:() => send(cmd),
+            style:{
+              padding:"4px 10px", borderRadius:20, fontSize:11,
+              border:"1px solid #dee2e6", background:"transparent",
+              color:"#495057", cursor:"pointer"
+            },
+            onMouseEnter: e => { e.target.style.borderColor="#339af0"; e.target.style.color="#1c7ed6"; },
+            onMouseLeave: e => { e.target.style.borderColor="#dee2e6"; e.target.style.color="#495057"; }
+          }, cmd.length > 18 ? cmd.slice(0,18)+"…" : cmd)
+        )
+      ),
+
+      // Input area
+      React.createElement('div', { style:{ padding:12, borderTop:"1px solid #e9ecef" }},
+        React.createElement('textarea', {
+          value: input,
+          onChange: e => setInput(e.target.value),
+          onKeyDown: e => { if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(input); }},
+          placeholder: "例：把感測層加入溫濕度感測器，並連接到邊緣層…",
+          style:{
+            width:"100%", minHeight:70, maxHeight:120, borderRadius:8,
+            border:"1px solid #dee2e6", padding:"8px 10px", fontSize:13,
+            fontFamily:"inherit", resize:"none", outline:"none", lineHeight:1.55,
+            transition:"border-color 0.2s", boxSizing:"border-box"
+          },
+          onFocus: e => e.target.style.borderColor="#339af0",
+          onBlur:  e => e.target.style.borderColor="#dee2e6"
+        }),
+        React.createElement('div', { style:{ display:"flex", justifyContent:"flex-end", marginTop:8, gap:6 }},
+          React.createElement('button', {
+            onClick:() => setInput(""),
+            style:{
+              padding:"6px 14px", borderRadius:6, border:"1px solid #dee2e6",
+              background:"transparent", cursor:"pointer", fontSize:12, color:"#868e96"
+            }
+          }, "清除"),
+          React.createElement('button', {
+            onClick:() => send(input),
+            disabled: loading || !input.trim(),
+            style:{
+              padding:"6px 16px", borderRadius:6, border:"none",
+              background: (loading||!input.trim()) ? "#dee2e6" : "#339af0",
+              color:"#fff", cursor: (loading||!input.trim()) ? "default" : "pointer",
+              fontSize:12, fontWeight:700, transition:"background 0.2s"
+            }
+          }, loading ? "生成中…" : "送出 ▶")
+        )
+      )
+    )
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
